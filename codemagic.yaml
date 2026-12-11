@@ -1,30 +1,27 @@
-name: progresiva_gps
-description: Prototipo Flutter para calcular progresivas por proyeccion sobre ejes GPX.
-publish_to: 'none'
-version: 0.1.0+1
+workflows:
+  android-personal:
+    name: Compilar APK
+    max_build_duration: 60
 
-environment:
-  sdk: '>=3.3.0 <4.0.0'
+    environment:
+      flutter: stable
 
-dependencies:
-  flutter:
-    sdk: flutter
+    scripts:
+      - name: Generar Android
+        script: flutter create .
 
-  cupertino_icons: ^1.0.8
+      - name: Limpiar
+        script: flutter clean
 
-  file_picker: ^13.4.0
-  geolocator: ^14.0.0
-  shared_preferences: ^2.5.0
+      - name: Permisos GPS
+        script: |
+          perl -pi -e 's/<application/<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
 
-  camera: ^0.10.5+9
-  image: ^4.5.4
-  path_provider: ^2.1.5
+      - name: Dependencias
+        script: flutter pub get
 
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
+      - name: Compilar APK
+        script: flutter build apk --release
 
-  flutter_lints: ^4.0.0
-
-flutter:
-  uses-material-design: true
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
