@@ -1,27 +1,12 @@
-workflows:
-  android-personal:
-    name: Compilar APK
-    max_build_duration: 60
+dependencies:
+  flutter:
+    sdk: flutter
 
-    environment:
-      flutter: stable
+  cupertino_icons: ^1.0.8
+  file_picker: ^13.4.0
+  geolocator: ^14.0.0
+  shared_preferences: ^2.5.0
 
-    scripts:
-      - name: Generar Android
-        script: flutter create .
-
-      - name: Limpiar
-        script: flutter clean
-
-      - name: Permisos GPS
-        script: |
-          perl -pi -e 's/<application/<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
-
-      - name: Dependencias
-        script: flutter pub get
-
-      - name: Compilar APK
-        script: flutter build apk --release
-
-    artifacts:
-      - build/app/outputs/flutter-apk/app-release.apk
+  camera: ^0.10.5+9
+  image: ^4.5.4
+  path_provider: ^2.1.5
