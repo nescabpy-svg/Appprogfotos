@@ -120,7 +120,6 @@ class GpxReaderLite {
   }
 }
 
-// --- Conversor de coordenadas a UTM WGS84 ---
 class UtmConverter {
   static const double a = 6378137.0;
   static const double eccSquared = 0.00669438;
@@ -207,14 +206,12 @@ class _HomePageState extends State<HomePage> {
       img.Image? image = img.decodeImage(bytes);
       if (image == null) return;
 
-      // Preparar textos
       final now = DateTime.now();
       final dateStr = '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
       final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
       final progStr = result != null ? 'Prog: ${_fmt(result!.chainageMeters)}' : 'Prog: ---';
       final utmStr = UtmConverter.getUtmString(position!.latitude, position!.longitude);
 
-      // Dibujar recuadro semitransparente negro en la parte inferior izquierda
       final int boxW = 350;
       final int boxH = 90;
       final int boxX = 10;
@@ -222,13 +219,11 @@ class _HomePageState extends State<HomePage> {
 
       img.fillRect(image, x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH, color: img.ColorRgba8(0, 0, 0, 150));
 
-      // Dibujar texto en blanco
       final white = img.ColorRgb8(255, 255, 255);
       img.drawString(image, '$dateStr  $timeStr', font: img.arial24, x: boxX + 10, y: boxY + 10, color: white);
       img.drawString(image, progStr, font: img.arial24, x: boxX + 10, y: boxY + 35, color: white);
       img.drawString(image, utmStr, font: img.arial24, x: boxX + 10, y: boxY + 60, color: white);
 
-      // Guardar en carpeta de documentos de la app
       final dir = await getApplicationDocumentsDirectory();
       final path = '${dir.path}/progresiva_${DateTime.now().millisecondsSinceEpoch}.jpg';
       final newFile = File(path);
@@ -236,7 +231,10 @@ class _HomePageState extends State<HomePage> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Foto guardada en: $path', duration: const Duration(seconds: 5))),
+          SnackBar(
+            content: Text('Foto guardada en: $path'),
+            duration: const Duration(seconds: 5),
+          ),
         );
       }
     } catch (e) {
