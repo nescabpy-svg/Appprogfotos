@@ -7,6 +7,9 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:image/image.dart' as img;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() => runApp(const ProgresivaApp());
@@ -59,145 +62,47 @@ class ProjectionResult {
 }
 
 class AxisMath {
-  // Proyeccion UTM WGS 84. La zona se determina automaticamente a partir
-  // del eje y se usa tanto para el GPX como para la posicion del telefono.
-  static const double _a = 6378137.0;
-  static const double _f = 1 / 298.257223563;
-  static const double _k0 = 0.9996;
-
-  static double _rad(double degrees) => degrees * math.pi / 180.0;
-
-  static int _utmZone(double longitude) {
-    final zone = ((longitude + 180.0) / 6.0).floor() + 1;
-    if (zone < 1) return 1;
-    if (zone > 60) return 60;
-    return zone;
-  }
-
-  static ({double x, double y}) _toUtm(AxisPoint p, int zone) {
-    final e2 = _f * (2.0 - _f);
-    final ep2 = e2 / (1.0 - e2);
-    final lat = _rad(p.lat);
-    final lon = _rad(p.lon);
-    final lon0 = _rad((zone - 1) * 6.0 - 180.0 + 3.0);
-
-    final sinLat = math.sin(lat);
-    final cosLat = math.cos(lat);
-    final tanLat = math.tan(lat);
-    final n = _a / math.sqrt(1.0 - e2 * sinLat * sinLat);
-    final t = tanLat * tanLat;
-    final c = ep2 * cosLat * cosLat;
-    final aa = cosLat * (lon - lon0);
-
-    final m = _a *
-        ((1.0 - e2 / 4.0 - 3.0 * e2 * e2 / 64.0 -
-                    5.0 * e2 * e2 * e2 / 256.0) *
-                lat -
-            (3.0 * e2 / 8.0 + 3.0 * e2 * e2 / 32.0 +
-                    45.0 * e2 * e2 * e2 / 1024.0) *
-                math.sin(2.0 * lat) +
-            (15.0 * e2 * e2 / 256.0 +
-                    45.0 * e2 * e2 * e2 / 1024.0) *
-                math.sin(4.0 * lat) -
-            (35.0 * e2 * e2 * e2 / 3072.0) * math.sin(6.0 * lat));
-
-    final x = 500000.0 +
-        _k0 *
-            n *
-            (aa +
-                (1.0 - t + c) * math.pow(aa, 3) / 6.0 +
-                (5.0 - 18.0 * t + t * t + 72.0 * c - 58.0 * ep2) *
-                    math.pow(aa, 5) /
-                    120.0);
-
-    var y = _k0 *
-        (m +
-            n *
-                tanLat *
-                (aa * aa / 2.0 +
-                    (5.0 - t + 9.0 * c + 4.0 * c * c) *
-                        math.pow(aa, 4) /
-                        24.0 +
-                    (61.0 - 58.0 * t + t * t + 600.0 * c - 330.0 * ep2) *
-                        math.pow(aa, 6) /
-                        720.0));
-
-    if (p.lat < 0.0) y += 10000000.0;
+  static const double earthRadius = 6371008.8;
+  static double _rad(double d) => d * math.pi / 180;
+  static ({double x, double y}) _xy(AxisPoint p, double lat0, double lon0) {
+    final x = earthRadius * _rad(p.lon - lon0) * math.cos(_rad(lat0));
+    final y = earthRadius * _rad(p.lat - lat0);
     return (x: x, y: y);
   }
-
+  static AxisPoint _ll(double x, double y, double lat0, double lon0) => AxisPoint(
+    lat0 + y / earthRadius * 180 / math.pi,
+    lon0 + x / (earthRadius * math.cos(_rad(lat0))) * 180 / math.pi);
   static double length(List<AxisPoint> pts) {
-    if (pts.length < 2) return 0.0;
-    final meanLon =
-        pts.fold<double>(0.0, (sum, p) => sum + p.lon) / pts.length;
-    final zone = _utmZone(meanLon);
-    double total = 0.0;
-    var previous = _toUtm(pts.first, zone);
-    for (var i = 1; i < pts.length; i++) {
-      final current = _toUtm(pts[i], zone);
-      total += math.sqrt(math.pow(current.x - previous.x, 2) +
-          math.pow(current.y - previous.y, 2));
-      previous = current;
+    double s = 0;
+    for (var i=0;i<pts.length-1;i++) {
+      final b = _xy(pts[i+1], pts[i].lat, pts[i].lon);
+      s += math.sqrt(b.x*b.x+b.y*b.y);
     }
-    return total;
+    return s;
   }
-
   static ProjectionResult? project(RoadAxis axis, AxisPoint gps) {
     if (!axis.enabled || axis.points.length < 2) return null;
-
-    final meanLon = axis.points.fold<double>(0.0, (sum, p) => sum + p.lon) /
-        axis.points.length;
-    final zone = _utmZone(meanLon);
-    final gpsUtm = _toUtm(gps, zone);
-
-    double best = double.infinity;
-    double alongBest = 0.0;
-    double accumulated = 0.0;
+    double best = double.infinity, alongBest = 0, accumulated = 0;
     AxisPoint? snapped;
-
-    var aUtm = _toUtm(axis.points.first, zone);
-    for (var i = 0; i < axis.points.length - 1; i++) {
+    for (var i=0;i<axis.points.length-1;i++) {
       final a = axis.points[i];
-      final b = axis.points[i + 1];
-      final bUtm = _toUtm(b, zone);
-
-      final vx = bUtm.x - aUtm.x;
-      final vy = bUtm.y - aUtm.y;
-      final px = gpsUtm.x - aUtm.x;
-      final py = gpsUtm.y - aUtm.y;
-      final len2 = vx * vx + vy * vy;
-
-      if (len2 > 0.0) {
-        final t = ((px * vx + py * vy) / len2).clamp(0.0, 1.0);
-        final qx = aUtm.x + vx * t;
-        final qy = aUtm.y + vy * t;
-        final distance = math.sqrt(
-          math.pow(gpsUtm.x - qx, 2) + math.pow(gpsUtm.y - qy, 2),
-        );
-        final segmentLength = math.sqrt(len2);
-
-        if (distance < best) {
-          best = distance;
-          alongBest = accumulated + segmentLength * t;
-          snapped = AxisPoint(
-            a.lat + (b.lat - a.lat) * t,
-            a.lon + (b.lon - a.lon) * t,
-          );
-        }
-        accumulated += segmentLength;
-      }
-      aUtm = bUtm;
+      final b = axis.points[i+1];
+      final bv = _xy(b, a.lat, a.lon);
+      final pv = _xy(gps, a.lat, a.lon);
+      final len2 = bv.x*bv.x + bv.y*bv.y;
+      if (len2 == 0) continue;
+      final t = ((pv.x*bv.x + pv.y*bv.y)/len2).clamp(0.0, 1.0);
+      final qx = bv.x*t, qy = bv.y*t;
+      final dx = pv.x-qx, dy = pv.y-qy;
+      final d = math.sqrt(dx*dx+dy*dy);
+      final seg = math.sqrt(len2);
+      if (d < best) { best=d; alongBest=accumulated+seg*t; snapped=_ll(qx,qy,a.lat,a.lon); }
+      accumulated += seg;
     }
-
     if (snapped == null) return null;
-    final distanceFromOrigin =
-        axis.reversed ? accumulated - alongBest : alongBest;
-    return ProjectionResult(
-      axis,
-      axis.startMeters + distanceFromOrigin,
-      best,
-      snapped,
-    );
+    final total = accumulated;
+    final distanceFromOrigin = axis.reversed ? total-alongBest : alongBest;
+    return ProjectionResult(axis, axis.startMeters+distanceFromOrigin, best, snapped);
   }
 }
 
@@ -212,6 +117,47 @@ class GpxReaderLite {
     }
     if (points.length < 2) throw const FormatException('El GPX no contiene al menos dos trkpt/rtept válidos.');
     return points;
+  }
+}
+
+// --- Conversor de coordenadas a UTM WGS84 ---
+class UtmConverter {
+  static const double a = 6378137.0;
+  static const double eccSquared = 0.00669438;
+  static const double k0 = 0.9996;
+
+  static String getUtmString(double lat, double lon) {
+    final zone = ((lon + 180) / 6).floor() + 1;
+    final lonOrigin = (zone - 1) * 6 - 180 + 3; 
+    
+    final latRad = lat * math.pi / 180;
+    final lonRad = lon * math.pi / 180;
+    final lonOriginRad = lonOrigin * math.pi / 180;
+
+    final double ep2 = eccSquared / (1 - eccSquared);
+    final double sinLat = math.sin(latRad);
+    final double cosLat = math.cos(latRad);
+    final double tanLat = math.tan(latRad);
+
+    final double N = a / math.sqrt(1 - eccSquared * sinLat * sinLat);
+    final double T = tanLat * tanLat;
+    final double C = ep2 * cosLat * cosLat;
+    final double A = cosLat * (lonRad - lonOriginRad);
+
+    final double M = a * ((1 - eccSquared / 4 - 3 * eccSquared * eccSquared / 64 - 5 * eccSquared * eccSquared * eccSquared / 256) * latRad
+        - (3 * eccSquared / 8 + 3 * eccSquared * eccSquared / 32 + 45 * eccSquared * eccSquared * eccSquared / 1024) * math.sin(2 * latRad)
+        + (15 * eccSquared * eccSquared / 256 + 45 * eccSquared * eccSquared * eccSquared / 1024) * math.sin(4 * latRad)
+        - (35 * eccSquared * eccSquared * eccSquared / 3072) * math.sin(6 * latRad));
+
+    final double easting = k0 * N * (A + (1 - T + C) * A * A * A / 6
+        + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A * A * A * A * A / 120) + 500000.0;
+
+    double northing = k0 * (M + N * tanLat * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A * A * A * A / 24
+        + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A * A * A * A * A * A / 720));
+    
+    if (lat < 0) northing += 10000000.0;
+
+    return 'UTM: ${easting.toStringAsFixed(0)} E / ${northing.toStringAsFixed(0)} N';
   }
 }
 
@@ -230,69 +176,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _save() async { final p=await SharedPreferences.getInstance(); await p.setString('axes', jsonEncode(axes.map((e)=>e.toJson()).toList())); }
   String _fmt(double m){ final rounded=m.round(); final km=rounded~/1000; final rem=rounded%1000; return '$km+${rem.toString().padLeft(3,'0')}'; }
 
-  Future<bool> _requestAxisCode() async {
-    final controller = TextEditingController();
-    String? error;
-
-    final accepted = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Código de autorización'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Ingresá el código para cargar el eje GPX.'),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: InputDecoration(
-                  labelText: 'Código',
-                  errorText: error,
-                  counterText: '',
-                ),
-                onSubmitted: (_) {
-                  if (controller.text.trim() == '160429') {
-                    Navigator.pop(dialogContext, true);
-                  } else {
-                    setDialogState(() => error = 'Código incorrecto.');
-                  }
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (controller.text.trim() == '160429') {
-                  Navigator.pop(dialogContext, true);
-                } else {
-                  setDialogState(() => error = 'Código incorrecto.');
-                }
-              },
-              child: const Text('Continuar'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    controller.dispose();
-    return accepted ?? false;
-  }
-
   Future<void> _importGpx() async {
-    final authorized = await _requestAxisCode();
-    if (!authorized || !mounted) return;
     final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['gpx']);
     if (picked == null || picked.isEmpty || picked.first.path == null) return;
     try {
@@ -307,6 +191,59 @@ class _HomePageState extends State<HomePage> {
         maxDistanceMeters:data.radius,reversed:data.reversed,enabled:true,points:pts));
       await _save(); if(mounted)setState(()=>status='Eje cargado: ${data.name}');
     } catch(e){ if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('No se pudo cargar: $e'))); }
+  }
+
+  Future<void> _takePhoto() async {
+    if (position == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Primero iniciá la ubicación GPS.')));
+      return;
+    }
+    try {
+      final picker = ImagePicker();
+      final XFile? photo = await picker.pickImage(source: ImageSource.camera);
+      if (photo == null) return;
+
+      final bytes = await photo.readAsBytes();
+      img.Image? image = img.decodeImage(bytes);
+      if (image == null) return;
+
+      // Preparar textos
+      final now = DateTime.now();
+      final dateStr = '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+      final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+      final progStr = result != null ? 'Prog: ${_fmt(result!.chainageMeters)}' : 'Prog: ---';
+      final utmStr = UtmConverter.getUtmString(position!.latitude, position!.longitude);
+
+      // Dibujar recuadro semitransparente negro en la parte inferior izquierda
+      final int boxW = 350;
+      final int boxH = 90;
+      final int boxX = 10;
+      final int boxY = image.height - boxH - 10;
+
+      img.fillRect(image, x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH, color: img.ColorRgba8(0, 0, 0, 150));
+
+      // Dibujar texto en blanco
+      final white = img.ColorRgb8(255, 255, 255);
+      img.drawString(image, '$dateStr  $timeStr', font: img.arial24, x: boxX + 10, y: boxY + 10, color: white);
+      img.drawString(image, progStr, font: img.arial24, x: boxX + 10, y: boxY + 35, color: white);
+      img.drawString(image, utmStr, font: img.arial24, x: boxX + 10, y: boxY + 60, color: white);
+
+      // Guardar en carpeta de documentos de la app
+      final dir = await getApplicationDocumentsDirectory();
+      final path = '${dir.path}/progresiva_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final newFile = File(path);
+      await newFile.writeAsBytes(img.encodeJpg(image));
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Foto guardada en: $path', duration: const Duration(seconds: 5))),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al tomar foto: $e')));
+      }
+    }
   }
 
   Future<bool> _permission() async {
@@ -341,7 +278,18 @@ class _HomePageState extends State<HomePage> {
             if(result!=null)...[const Divider(height:28),Text('Eje: ${result!.axis.name}'),Text('Distancia al eje: ${result!.offsetMeters.toStringAsFixed(1)} m')],
             if(position!=null)Text('Precisión GPS: ±${position!.accuracy.toStringAsFixed(1)} m'),
           ]))),
-        const SizedBox(height:12),FilledButton.icon(onPressed:_toggleTracking,icon:Icon(tracking?Icons.stop:Icons.gps_fixed),label:Text(tracking?'Detener':'Iniciar ubicación')),
+        const SizedBox(height:12),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(onPressed:_toggleTracking,icon:Icon(tracking?Icons.stop:Icons.gps_fixed),label:Text(tracking?'Detener':'Iniciar ubicación')),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.tonalIcon(onPressed:_takePhoto,icon:const Icon(Icons.camera_alt),label:const Text('Sacar Foto')),
+            ),
+          ],
+        ),
         const SizedBox(height:20),Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text('Ejes cargados',style:Theme.of(context).textTheme.titleLarge),TextButton.icon(onPressed:_importGpx,icon:const Icon(Icons.add),label:const Text('Añadir'))]),
         if(axes.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(18),child:Text('Todavía no hay ejes. Importá un archivo GPX y asignale su progresiva inicial.'))),
         ...axes.map((a)=>Card(child:ListTile(title:Text(a.name),subtitle:Text('Inicio ${_fmt(a.startMeters)} · Radio ${a.maxDistanceMeters.toStringAsFixed(0)} m · ${a.points.length} puntos'),
