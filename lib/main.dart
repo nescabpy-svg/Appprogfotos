@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:gal/gal.dart';
 
 void main() => runApp(const ProgresivaApp());
 
@@ -224,16 +225,18 @@ class _HomePageState extends State<HomePage> {
       img.drawString(image, progStr, font: img.arial24, x: boxX + 10, y: boxY + 35, color: white);
       img.drawString(image, utmStr, font: img.arial24, x: boxX + 10, y: boxY + 60, color: white);
 
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await getTemporaryDirectory();
       final path = '${dir.path}/progresiva_${DateTime.now().millisecondsSinceEpoch}.jpg';
       final newFile = File(path);
       await newFile.writeAsBytes(img.encodeJpg(image));
 
+      await Gal.putImage(path);
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Foto guardada en: $path'),
-            duration: const Duration(seconds: 5),
+          const SnackBar(
+            content: Text('¡Foto guardada en la Galería con éxito!'),
+            duration: Duration(seconds: 3),
           ),
         );
       }
