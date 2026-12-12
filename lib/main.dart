@@ -213,17 +213,31 @@ class _HomePageState extends State<HomePage> {
       final progStr = result != null ? 'Prog: ${_fmt(result!.chainageMeters)}' : 'Prog: ---';
       final utmStr = UtmConverter.getUtmString(position!.latitude, position!.longitude);
 
-      final int boxW = 350;
-      final int boxH = 90;
-      final int boxX = 10;
-      final int boxY = image.height - boxH - 10;
-
-      img.fillRect(image, x1: boxX, y1: boxY, x2: boxX + boxW, y2: boxY + boxH, color: img.ColorRgba8(0, 0, 0, 150));
+      // 1. Creamos un lienzo base (pequeño) para el texto
+      final int baseW = 400;
+      final int baseH = 90;
+      final overlay = img.Image(width: baseW, height: baseH, numChannels: 4);
+      img.fill(overlay, color: img.ColorRgba8(0, 0, 0, 150)); // Fondo negro semitransparente
 
       final white = img.ColorRgb8(255, 255, 255);
-      img.drawString(image, '$dateStr  $timeStr', font: img.arial24, x: boxX + 10, y: boxY + 10, color: white);
-      img.drawString(image, progStr, font: img.arial24, x: boxX + 10, y: boxY + 35, color: white);
-      img.drawString(image, utmStr, font: img.arial24, x: boxX + 10, y: boxY + 60, color: white);
+      img.drawString(overlay, '$dateStr  $timeStr', font: img.arial24, x: 10, y: 5, color: white);
+      img.drawString(overlay, progStr, font: img.arial24, x: 10, y: 35, color: white);
+      img.drawString(overlay, utmStr, font: img.arial24, x: 10, y: 65, color: white);
+
+      // 2. Agrandamos ese lienzo 4 veces (Aumentar tamaño de letra)
+      final scaledOverlay = img.copyResize(
+        overlay, 
+        width: baseW * 4, 
+        height: baseH * 4, 
+        interpolation: img.Interpolation.nearest // Mantiene el texto nítido
+      );
+
+      // 3. Calculamos la posición (esquina inferior izquierda)
+      final int startX = 10;
+      final int startY = math.max(10, image.height - scaledOverlay.height - 10);
+
+      // 4. Pegamos el texto gigante sobre la foto
+      img.compositeImage(image, scaledOverlay, dstX: startX, dstY: startY);
 
       final dir = await getTemporaryDirectory();
       final path = '${dir.path}/progresiva_${DateTime.now().millisecondsSinceEpoch}.jpg';
@@ -295,7 +309,7 @@ class _HomePageState extends State<HomePage> {
         if(axes.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(18),child:Text('Todavía no hay ejes. Importá un archivo GPX y asignale su progresiva inicial.'))),
         ...axes.map((a)=>Card(child:ListTile(title:Text(a.name),subtitle:Text('Inicio ${_fmt(a.startMeters)} · Radio ${a.maxDistanceMeters.toStringAsFixed(0)} m · ${a.points.length} puntos'),
           leading:Switch(value:a.enabled,onChanged:(v)async{final i=axes.indexOf(a);axes[i]=a.copyWith(enabled:v);await _save();setState((){});}),
-          trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:()async{axes.remove(a);await _save();setState((){});})))),
+          trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:()async{axes.remove(a);await _save();setState(()=>result=null);})))),
       ]),floatingActionButton:FloatingActionButton.extended(onPressed:_importGpx,icon:const Icon(Icons.route),label:const Text('Cargar GPX')));
   }
 }
